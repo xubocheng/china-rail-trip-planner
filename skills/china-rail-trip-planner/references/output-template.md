@@ -16,6 +16,7 @@ Use this structure for the final response. Omit the return section for one-way t
 | <Station C>（备选） | 约 X 公里 | 需换乘（约 X 分钟） | 约 X 分钟（高峰易堵） | 直达车次多 |
 
 > **市内接驳提示**：<Specific exit, metro direction, and peak-hour metro-vs-taxi advice>
+> **距离核验方式**：<高德 API 实测路径规划 / 网页地图实测步行与地铁路线 / 地理坐标测距（绕行系数校准）+ 联网多源核验>
 
 ---
 

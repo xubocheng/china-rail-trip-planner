@@ -1,11 +1,12 @@
 # 🚄 China Rail Trip Planner (`china-rail-trip-planner`)
 
-> **面向 AI Agent 的中国高铁全链路选站、时间反推与 12306 实时查票开源 Skill**  
-> An open-source Agent Skill for end-to-end China High-Speed Rail (HSR) station selection, deterministic time-budget calculation, and live 12306 ticket planning — from either natural-language queries or event invitation posters/screenshots.
+> **面向 AI Agent 的中国高铁全链路选站、精准测距、时间反推与 12306 实时查票开源 Skill**  
+> An open-source Agent Skill covering **43 major Chinese HSR cities (120 stations)** for end-to-end station selection, 4-tier distance verification, deterministic time-budgeting, and live 12306 ticket planning — from natural-language queries or event invitation posters/screenshots.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Agent Skill](https://img.shields.io/badge/Format-Agent%20Skill%20(.skill)-blue.svg)](dist/china-rail-trip-planner.skill)
-[![Python](https://img.shields.io/badge/Script-Python%203%20Stdlib%20Only-yellow.svg)](skills/china-rail-trip-planner/scripts/time_budget.py)
+[![Version](https://img.shields.io/badge/Release-v1.1.0-brightgreen.svg)](https://github.com/xubocheng/china-rail-trip-planner/releases)
+[![Coverage](https://img.shields.io/badge/Coverage-43%20Cities%20%7C%20120%20Stations-orange.svg)](#三全国-43-城-120-座高铁枢纽完整覆盖表)
+[![Python](https://img.shields.io/badge/Scripts-Python%203%20Stdlib%20Only-yellow.svg)](skills/china-rail-trip-planner/scripts/geo_distance.py)
 
 ---
 
@@ -14,13 +15,13 @@
 当你跨城参加**晚宴、会议、面试、演唱会、拜访客户或短途出差**时，真正困扰你的往往不是“有没有高铁”，而是下面这四个连环问题：
 
 1. **离目的地最近、最方便的是哪个高铁站？**  
-   大城市动辄 3–5 个火车站（例如上海有上海南、上海虹桥、上海站、上海松江；北京有北京南、北京西、北京朝阳、北京丰台、清河）。只看直线距离经常踩坑——**最近的不一定有直达车，班次最多的可能离市区最远且晚高峰堵死**。
-2. **我应该买什么车次、什么时间段的票？**  
-   直接联网检索 12306 官方公开余票页，给出**真实车次、发到时刻、历时、各席别实时余票与票价**，并按“宽裕 / 均衡推荐 / 极限卡点”帮你筛好，而不是给你一堆过时的时刻表截图或几十条原始列表。
-3. **我到底应该几点出门？活动时几点必须离场？**  
-   内置确定性时间预算计算脚本（`scripts/time_budget.py`），自动扣减**大/中型枢纽出站步行、安检进站缓冲、地铁/打车接驳时长、工作日/周五晚高峰拥堵溢价**，反推出精确到分钟的到达窗口与出门时间。
-4. **回程赶得上末班车吗？落地太晚怎么办？**  
-   自动核验活动结束后的同日返程车次：明确标注哪趟车必须“提前几分钟离场”、哪趟车能“从容待到散场”；若当晚无合适末班车，自动触发**同城备选车站**与**次日早班车**双兜底，并在落地晚于 `22:45` 时提醒地铁停运风险、建议提前约车。
+   大城市动辄 3–7 个火车站（如北京 7 站、广州 6 站、苏州 6 站、上海 5 站、深圳 5 站）。只看直线距离经常踩坑——**最近的不一定有直达车，班次最多的可能离市区最远且晚高峰堵死**。
+2. **目标地址到最近地铁站到底有多远？几号口出？**  
+   内置**四级地理距离核验引擎**（[`scripts/geo_distance.py`](skills/china-rail-trip-planner/scripts/geo_distance.py) + 43 城 120 站坐标库），避免大模型靠印象拍脑袋估距离，并明确标注距离核验来源。
+3. **我应该买什么车次、什么时间段的票？几点出门？**  
+   结合**确定性时间预算脚本**（[`scripts/time_budget.py`](skills/china-rail-trip-planner/scripts/time_budget.py)）与 **12306 官方公开余票页实查**，扣除出站步行、进站安检、市内接驳和周五晚高峰拥堵，按“宽裕 / 均衡推荐 / 极限卡点”分级给出真实余票与票价。
+4. **回程赶得上末班车吗？需要提前几分钟离场？落地太晚怎么办？**  
+   精确算出每趟晚班车对应的**最晚离场时刻**；若当晚无合适末班车，自动触发**同城备选车站**与**次日早班车**双兜底，并在落地晚于 `22:45` 时预警地铁停运、提醒提前约车。
 
 **支持两种输入方式**：
 - 📷 **直接丢一张图片**：活动海报、邀请函、会议日程截图、订座确认单（Agent 自动识别日期、起止时间与详细地址）。
@@ -28,85 +29,89 @@
 
 ---
 
-## 二、设计原理解读：为什么普通对话容易翻车，而这个 Skill 很稳？
+## 二、核心原理解读：如何确定“目标位置 ↔ 地铁站 / 高铁站”的距离？
 
-很多用户直接问通用大模型“从杭州西去上海徐汇华亭路坐哪个站买什么票”，常常会遇到四个典型痛点。这个 Skill 的核心设计，就是把这些隐性踩坑点全部结构化、工程化：
+这是很多用户最关心的问题：**AI 到底是怎么判断目标地址离哪个地铁站、哪个高铁站最近的？靠猜还是靠算？**
 
-### 1. 破除“直线距离幻觉”与“过时路网认知”
-- **常见翻车**：大模型看到“徐汇区华亭路72号”，可能凭地图距离推荐“上海站”（直线约 6–7 km），却不知道**杭州西站根本没有直达上海站的列车**；或者凭旧记忆以为杭州西去上海只能到上海虹桥站，忽略了**沪苏湖高铁开通后，杭州西直达上海南站只需 1 小时 10 分左右，且地铁 1 号线 5 站直达常熟路站**。
-- **Skill 解法**：强制执行**四维选站评估**（直线距离 + 地铁直达/换乘 + 高峰打车风险 + 始发站真实直达覆盖），并内置 [major-hub-playbook.md](skills/china-rail-trip-planner/references/major-hub-playbook.md) 覆盖上海、杭州、北京、广深、南京、苏州、成都、武汉、西安十大枢纽的新线与换乘经验。
+在 `v1.1.0` 中，我们将距离判断彻底工程化为**四级递进核验体系（4-Tier Verification Ladder）**，并要求 Agent 在最终报告里**透明标注本次采用的是哪一级核验方式**：
 
-### 2. “城市级一网打尽 + 精准过滤”的 12306 实查策略
-- **常见翻车**：只查“杭州西 → 上海虹桥”，结果彻底漏掉了更近、更快、更便宜的“杭州西 → 上海南”车次；或者直接用搜索引擎搜二手时刻表，查出早已停运的车次和错误的余票。
-- **Skill 解法**：[12306-query-guide.md](skills/china-rail-trip-planner/references/12306-query-guide.md) 规定了**无登录查询官方 12306 公开余票页**的标准动作——出发/到达采用“具体站 ↔ 城市级”策略（如 `杭州西 → 上海`、`上海 → 杭州西`），在页面内精准勾选始发/终到站过滤，一次性看全所有可达车站的实时车次、余票状态（`有 / 具体张数 / 候补 / 无`）与票价，并严守合规边界（绝不索取账号密码，绝不绕过验证码）。
+| 层级 | 核验方式 | 精度与原理 | 触发条件 |
+| :--- | :--- | :--- | :--- |
+| **Tier 1（最精确）** | **高德地图 Web Service API**（`scripts/geo_distance.py` 读取 `AMAP_KEY`） | 门牌级地理编码（GCJ-02）→ 半径 2.5km 地铁站 POI 检索（精确米数+线路）→ 调用高德**真实公交地铁路径规划**与**真实驾车路径规划**到该城所有高铁站 | 用户/环境配置了免费的 `AMAP_KEY` 环境变量 |
+| **Tier 2（无 Key 精准）** | **浏览器访问网页地图**（高德地图 `ditu.amap.com` / 百度地图 `map.baidu.com`，无需登录） | 直接在网页地图查真实步行导航米数、精确地铁出口号、真实换乘站数与驾车公里数 | 无 `AMAP_KEY`，且目标地址较偏僻/新建园区/需要精确出口号 |
+| **Tier 3（无 Key 程序化）** | **开源 OSM 地理编码 + Overpass 地铁口检索 + 43 城 120 站坐标库 Haversine 测距** | 通过 OpenStreetMap 获取目标坐标与周边地铁站/出入口节点，使用球面距离公式（Haversine）并乘以城市经验绕行系数校准（**步行 ×1.30，步速 75m/min；驾车 ×1.35，平峰/高峰分速**），对全城高铁站做数学确定性排序 | 无 `AMAP_KEY` 时的默认快速脚本模式（也支持直接传 `--lat --lon` 离线测距） |
+| **Tier 4（兜底交叉核验）** | **联网多源交叉检索 + 枢纽手册** | 定向检索 `"<地址> 最近地铁站 几号口 步行 几米"` 与 `"<地址> 到 <高铁站> 地铁 打车 公里"`，结合内置 43 城枢纽库交叉核验 | OSM 缺少该中文门牌号且无需/无法打开网页地图时 |
 
-### 3. 把“时间算术”从 LLM 幻觉中剥离，交给确定性脚本
-- **常见翻车**：大模型口算“21:00 结束活动，能不能赶上 21:35 的高铁”时，经常忘记把“20 分钟地铁 + 20 分钟进站安检与提前停检”加在一起，误以为赶得上，导致用户误车。
-- **Skill 解法**：提供零依赖 Python 脚本 [time_budget.py](skills/china-rail-trip-planner/scripts/time_budget.py)，区分大型枢纽（如虹桥/北京南/广州南：出站 18 min、进站 28 min）与中型枢纽（如上海南/杭州西/福田：出站 12 min、进站 20 min），结合星期几与出行方式（地铁/打车）自动识别早晚高峰与周五晚高峰拥堵，精准输出：
-  - 去程：`宽裕到站 / 紧凑到站 / 极限截止到站` 与 `建议出门时间`
-  - 回程：`是否能待到活动结束`、`最晚离场时刻`、`需要提前离场几分钟`、`深夜落地无地铁预警`
+### 为什么要区分“直线距离”与“实际步行/路网距离”？
+- 城市里从地铁站走到门牌号，**实际步行距离通常是直线距离的 1.25–1.35 倍**；如果中间隔着河流、高架或大型换乘站地下通道（如上海人民广场/徐家汇、北京西直门、深圳车公庙），选错出口往往多走 8–12 分钟。
+- 选高铁站更不能只看直线距离：例如上海华亭路 72 号距上海站仅 6–7 km、距上海南站 7–8 km，但**杭州西站根本没有直达上海站的列车**；只有把**地理距离 + 地铁直达性 + 高峰拥堵 + 12306 真实直达覆盖**四维叠加，才能得出真正靠谱的最优车站。
 
-### 4. 渐进式上下文设计（Progressive Disclosure）
-遵循 Agent Skills 开源规范：
-- `SKILL.md` 保持极简高信噪比（仅 5 步核心工作流，不占上下文窗口）；
-- 只有在涉及多站枢纽、12306 查询细节、报告排版时，Agent 才按需加载 `references/` 下的对应文档；
-- 时间计算直接命令行调用 `scripts/time_budget.py`，既省 Token 又零误差。
+### 整体五步端到端架构
 
 ```mermaid
 flowchart LR
-    A["输入解析<br/>文字提问 / 活动海报截图"] --> B["四维选站评估<br/>距离 + 地铁 + 高峰路况 + 枢纽手册"]
-    B --> C["确定性时间预算<br/>scripts/time_budget.py"]
-    C --> D["12306 公开页实查<br/>城市级检索 + 实时余票/票价 + 兜底检查"]
-    D --> E["结构化决策输出<br/>选站对比 + 去/回程分级表 + 最佳组合 + 避坑提醒"]
+    A["1. 输入解析<br/>文字提问 / 活动海报截图"] --> B["2. 四级距离核验 + 43城枢纽库<br/>scripts/geo_distance.py"]
+    B --> C["3. 确定性时间预算<br/>scripts/time_budget.py"]
+    C --> D["4. 12306 公开页实查<br/>城市级检索 + 实时余票/票价 + 兜底"]
+    D --> E["5. 结构化决策输出<br/>选站对比 + 核验来源 + 去/回程表 + 避坑提醒"]
 ```
 
 ---
 
-## 三、真实实战效果示例
+## 三、全国 43 城 / 120 座高铁枢纽完整覆盖表
+
+内置 [`references/china_stations.json`](skills/china-rail-trip-planner/references/china_stations.json) 与 [`references/major-hub-playbook.md`](skills/china-rail-trip-planner/references/major-hub-playbook.md)，覆盖**全国全部 4 个直辖市、全部大陆省会/首府、全部 5 个计划单列市、香港西九龙，以及所有长三角/珠三角高频多站城市**：
+
+| 区域 | 覆盖城市（共 43 城） | 已收录核心高铁/动车站（共 120 站） |
+| :--- | :--- | :--- |
+| **华东（14 城）** | 上海、杭州、南京、苏州、无锡、常州、宁波、温州、合肥、济南、青岛、厦门、福州、南昌 | 上海虹桥/上海南/上海站/上海松江/上海西；杭州东/杭州西/杭州站/杭州南；南京南/南京站；苏州站/苏州北/苏州园区/苏州南/苏州新区/昆山南；无锡站/无锡东/无锡新区；常州站/常州北；宁波站/余姚北/奉化；温州南/温州北；合肥南/合肥站/合肥西；济南西/济南站/济南东；青岛站/青岛北/青岛西；厦门北/厦门站；福州站/福州南；南昌西/南昌站/南昌东 |
+| **华北（5 城）** | 北京、天津、石家庄、太原、呼和浩特 | 北京南/北京西/北京朝阳/北京丰台/北京站/北京北/清河；天津站/天津西/天津南/滨海；石家庄站/石家庄东；太原南/太原站；呼和浩特东/呼和浩特站 |
+| **华南与香港（9 城）** | 广州、深圳、东莞、佛山、珠海、香港、南宁、海口、三亚 | 广州南/广州东/广州白云/广州站/广州北/新塘；深圳北/福田/深圳站/深圳坪山/光明城；虎门/东莞南/东莞站；佛山西；珠海站；香港西九龙（含一地两检≥45分钟预警）；南宁东/南宁站；海口东/美兰；三亚站 |
+| **华中（3 城）** | 武汉、长沙、郑州 | 武汉站/汉口站/武昌站/武汉东；长沙南/长沙站/长沙西；郑州东/郑州站/郑州航空港 |
+| **西南（4 城）** | 成都、重庆、昆明、贵阳 | 成都东/成都南/成都西；重庆北/重庆西/沙坪坝/重庆东；昆明南/昆明站；贵阳北/贵阳东/贵阳站 |
+| **西北（4 城）** | 西安、兰州、银川、乌鲁木齐 | 西安北/西安站；兰州西/兰州站；银川站；乌鲁木齐站 |
+| **东北（4 城）** | 沈阳、大连、长春、哈尔滨 | 沈阳北/沈阳站/沈阳南；大连北/大连站；长春站/长春西；哈尔滨西/哈尔滨站/哈尔滨北 |
+
+> 即使目的地不在上述 43 城内（如三四线地级市/县级站），本 Skill 依然可以无缝工作：自动走 12306 城市级查询 + 地图/联网核验！
+
+---
+
+## 四、真实实战效果示例
 
 以一次真实场景为例：用户上传一张 **周五 18:00–21:00、地点为「上海市徐汇区华亭路72号」** 的活动邀请函，问 Agent：*“离上海哪个高铁站最近？从杭州西出发，帮我看看去程和回程买什么票。”*
 
-Agent 启用本 Skill 后，会自动产出如下决策闭环：
-
-1. **选站结论**：锁定 **上海南站**（距华亭路 72 号仅 7–8 公里，**地铁 1 号线直达常熟路站 5 站 12 分钟**，且杭州西经沪苏湖高铁有大量直达车）；明确排除“距离虽近但杭州西无直达车”的**上海站**，以及“远 16–18 公里且周五晚高峰延安高架极易堵车”的**上海虹桥站**（仅作备选）。
-2. **去程筛选（杭州西 → 上海南）**：自动剔除过早、过晚或绕路车次，精选出 **C3056**（宽裕）、**C3088**（最推荐，时间与票价均衡）、**C3634**、**G3068**（最紧凑，下车坐 1 号线卡点 17:45 到会场），附带各席别实时余票与票价。
+1. **四维选站结论**：锁定 **上海南站**（距华亭路 72 号约 7–8 公里，**地铁 1 号线 5 站 12 分钟直达常熟路站**，且杭州西经沪苏湖高铁有大量直达车）；排除“距目的地略近但杭州西无直达车”的**上海站**，以及“远 16–18 公里且周五晚高峰延安高架极易堵车”的**上海虹桥站**（仅作备选）。
+2. **去程筛选（杭州西 → 上海南）**：精选 **C3056**（宽裕）、**C3088**（最推荐，时间与票价均衡）、**C3634**、**G3068**（最紧凑，下车乘 1 号线约 17:45 抵达），附带各席别实时余票与票价。
 3. **回程筛选（上海南 → 杭州西）**：
-   - 精准预警 **C3061（21:35 发）**：脚本算出最晚需 `20:55` 前离场，21:00 散场再走极其极限，提示“若选此趟须提前至 20:45 离场”；
-   - 强烈推荐 **C3059（22:24 发 → 23:35 到杭州西，二等座 ¥76，当日末班）**：完整参加完晚宴还能多出约 44 分钟从容赶车；
-   - 自动追加**深夜落地提醒**：23:35 抵达杭州西站时杭州地铁已停运，建议提前预约网约车。
+   - 脚本精准算出 **C3061（21:35 发）** 最晚需 `20:55` 离场，提示“21:00 散场再走极其极限，选此趟须提前至 20:45 离场”；
+   - 强烈推荐 **C3059（22:24 发 → 23:35 到杭州西，二等座 ¥76，当日末班）**：完整待到散场还有约 44 分钟缓冲；
+   - 自动发出**深夜落地提醒**：23:35 抵达杭州西站时杭州地铁已停运，需提前预约网约车。
 
 ---
 
-## 四、你可以怎么问你的 Agent？（高频提问话术库）
+## 五、你可以怎么问你的 Agent？（高频提问话术库）
 
-安装好本 Skill 后，你可以直接用最自然的大白话问你的 AI Agent：
+安装好本 Skill 后，直接用自然语言提问即可：
 
-### 场景 1：直接发一张活动海报 / 邀请函截图
-> “帮我看看图片里这个位置离哪个高铁站最近？最好地铁或打车都方便。我要从 **杭州西** 出发过去，帮我查一下去程和回程买什么票、几点走合适。”
-
-### 场景 2：跨城开会 / 拜访客户当日往返
-> “这周五上午 **10:00** 在 **上海静安嘉里中心** 开会，下午 **16:30** 结束。我从 **南京南** 出发，想当日往返，帮我看看坐到哪个站最近、买哪两趟高铁、大概几点出门？”
-
-### 场景 3：多站大城市纠结选站
-> “明天要去 **北京中关村软件园**，从 **天津**（或 **上海**）过去，坐到北京南站、北京西站还是清河站更省时间？帮我把地铁、打车和实时车票一起算清楚。”
-
-### 场景 4：晚间演唱会 / 饭局，评估能否当天回还是住一晚
-> “周六晚上 **21:30** **南京奥体中心** 演唱会散场，我回 **杭州西** 还能赶上高铁吗？如果赶不上，帮我看看回 **杭州东** 的晚班车，或者周日早上的头班高铁。”
-
-### 场景 5：精确到“几点从家里/公司出门”
-> “我从 **杭州未来科技城** 打车去杭州西站大概要 **25 分钟**，明天下午 **15:00** 要到 **苏州工业园区金鸡湖** 见客户，帮我按‘稳妥’和‘极限’两套方案算出几点出门、买哪趟票。”
-
-### 场景 6：带大行李 / 怕堵车 / 特定席别偏好
-> “带大件行李去 **广州珠江新城**，从 **深圳** 出发，优先不用换乘地铁且出站方便的高铁站（福田/深圳北 → 广州东/广州南哪个好？），只要一等座或二等座有票的车次，帮我查一下明天下午的。”
+1. **直接发一张活动海报 / 邀请函截图**  
+   > “帮我看看图片里这个位置离哪个高铁站最近？最好地铁或打车都方便。我要从 **杭州西** 出发过去，帮我查一下去程和回程买什么票、几点走合适。”
+2. **跨城开会 / 拜访客户当日往返**  
+   > “这周五上午 **10:00** 在 **上海静安嘉里中心** 开会，下午 **16:30** 结束。我从 **南京南** 出发，想当日往返，帮我看看坐到哪个站最近、买哪两趟高铁、大概几点出门？”
+3. **多站大城市纠结选站**  
+   > “明天要去 **北京中关村软件园**，从 **天津 / 上海** 过去，坐到北京南站、北京西站还是清河站更省时间？帮我把地铁距离、打车和实时车票一起算清楚。”
+4. **晚间演唱会 / 饭局，评估能否当天回还是住一晚**  
+   > “周六晚上 **21:30** **南京奥体中心** 演唱会散场，我回 **杭州西** 还能赶上高铁吗？赶不上的话帮我看看回 **杭州东** 的晚班车，或者周日早上的头班高铁。”
+5. **精确到“几点从家里/公司出门”**  
+   > “我从 **杭州未来科技城** 打车去杭州西站大概要 **25 分钟**，明天下午 **15:00** 要到 **苏州工业园区金鸡湖** 见客户，帮我按‘稳妥’和‘极限’两套方案算出几点出门、买哪趟票。”
+6. **去香港 / 厦门 / 昆明等特殊枢纽避坑**  
+   > “明天要去 **厦门中山路**（或 **香港中环 / 广州珠江新城 / 武汉光谷**），帮我优先找离市区最近的高铁站，查一下从 **深圳 / 杭州** 过去的实时票，并告诉我预留多少进站/通关时间。”
 
 ---
 
-## 五、安装与使用指南
-
-本仓库同时提供**标准 Skill 目录**与**一键分发包（`.skill`）**，兼容 Antigravity、Claude Code、Codex、Cursor、OpenClaw 等支持 Agent Skills 标准的工具。
+## 六、安装与使用指南
 
 ### 方式 1：直接下载 `.skill` 打包文件
-直接下载仓库中的 [`dist/china-rail-trip-planner.skill`](dist/china-rail-trip-planner.skill)（标准 `.skill` 压缩包，可直接导入支持 `.skill` 导入的 Agent 客户端，或解压到你的 Skills 目录）。
+在 [Releases](https://github.com/xubocheng/china-rail-trip-planner/releases) 或仓库 [`dist/china-rail-trip-planner.skill`](dist/china-rail-trip-planner.skill) 下载标准 `.skill` 包导入或解压使用。
 
 ### 方式 2：克隆仓库并复制到本地 Skills 目录
 
@@ -114,104 +119,79 @@ Agent 启用本 Skill 后，会自动产出如下决策闭环：
 git clone https://github.com/xubocheng/china-rail-trip-planner.git
 ```
 
-将 `skills/china-rail-trip-planner` 目录复制到你对应 Agent 的全局 Skills 目录：
+将 `skills/china-rail-trip-planner` 复制到对应 Agent 的 Skills 目录：
 
-| Agent 平台 | 常见全局 Skills 目录 |
+| Agent 平台 | 全局 Skills 目录 |
 | :--- | :--- |
 | **Antigravity / 通用 `.agents`** | `~/.agents/skills/china-rail-trip-planner/` |
 | **Claude Code** | `~/.claude/skills/china-rail-trip-planner/` |
 | **Codex** | `~/.codex/skills/china-rail-trip-planner/` |
 | **项目级 Skills（通用）** | `<你的项目>/.agents/skills/china-rail-trip-planner/` |
 
-### 方式 3：直接运行内置时间预算脚本（开发者/CLI 独立体验）
-
-即使不通过 Agent，你也可以用 Python 3 直接体验时间反推计算器（零第三方依赖）：
+### 方式 3（可选增强）：配置高德地图 API Key 启用 Tier 1 街道级实测
+如果你希望距离与地铁步行米数达到**高德地图街道级实测精度**，只需去高德开放平台申请一个免费 Web 服务 Key，设置环境变量即可（不配置也能零 Key 正常运行 Tier 2/3/4）：
 
 ```bash
-python skills/china-rail-trip-planner/scripts/time_budget.py \
-  --event-start 18:00 \
-  --event-end 21:00 \
-  --last-mile-min 20 \
-  --station-size medium \
-  --mode metro \
-  --day-of-week fri \
-  --rail-duration-min 79 \
-  --home-to-origin-min 30 \
-  --check-return-train 21:35
+# macOS / Linux
+export AMAP_KEY="你的高德Web服务Key"
+
+# Windows PowerShell
+$env:AMAP_KEY="你的高德Web服务Key"
 ```
 
-示例输出（节选）：
-```json
-{
-  "outbound": {
-    "comfortable_station_arrival_by": "16:53",
-    "tight_station_arrival_by": "17:13",
-    "hard_cutoff_station_arrival_by": "17:23",
-    "recommended_origin_departure": {
-      "comfortable_by": "15:34",
-      "tight_by": "15:54"
-    },
-    "leave_origin_address_by": {
-      "comfortable": "14:44",
-      "tight": "15:04"
-    }
-  },
-  "return": {
-    "tight_return_departure_after": "21:40",
-    "comfortable_return_departure_after": "22:00",
-    "checked_return_train": {
-      "train_departure": "21:35",
-      "latest_leave_venue_time": "20:55",
-      "can_stay_until_event_end": false,
-      "early_leave_minutes_required": 5,
-      "note": "Must leave venue ~5 min early (by 20:55).",
-      "estimated_origin_station_arrival": "22:54"
-    }
-  },
-  "warnings": [
-    "Friday evening rush hour (17:00-19:30): severe road congestion expected; strongly prefer metro.",
-    "Late-night return arrival (22:54): origin-city metro lines are likely closed; plan ride-hailing or taxi in advance."
-  ]
-}
+### 方式 4：命令行独立体验内置双脚本（零第三方依赖）
+
+```bash
+# 1) 查看全部 43 城 120 站列表
+python skills/china-rail-trip-planner/scripts/geo_distance.py --list-cities
+
+# 2) 按坐标或地址测算目标位置到全城所有高铁站的距离排序（支持自动调用 AMAP_KEY 或无 Key OSM 兜底）
+python skills/china-rail-trip-planner/scripts/geo_distance.py \
+  --city 上海 --address "上海市徐汇区华亭路72号" --lat 31.2127 --lon 121.4519
+
+# 3) 确定性时间预算反推 + 检验回程某趟车是否需提前离场
+python skills/china-rail-trip-planner/scripts/time_budget.py \
+  --event-start 18:00 --event-end 21:00 --last-mile-min 20 \
+  --station-size medium --mode metro --day-of-week fri \
+  --rail-duration-min 79 --home-to-origin-min 30 --check-return-train 21:35
 ```
 
 ---
 
-## 六、仓库结构说明
+## 七、仓库结构说明
 
 ```text
 china-rail-trip-planner/
-├── README.md                                  # 项目中文详尽介绍、原理解读与提问指南
+├── README.md                                  # 项目详尽介绍、测距原理解读、43城总表与话术库
 ├── LICENSE                                    # MIT 开源协议
 ├── dist/
 │   └── china-rail-trip-planner.skill          # 经官方脚本校验通过的可分发 .skill 包
 └── skills/
     └── china-rail-trip-planner/               # 纯净的 Agent Skill 目录（可直接安装）
-        ├── SKILL.md                           # 5 步核心工作流与触发规则（遵循渐进式加载）
+        ├── SKILL.md                           # 5 步核心工作流与触发规则
         ├── scripts/
-        │   └── time_budget.py                 # 确定性时间预算计算脚本（Python 标准库）
+        │   ├── geo_distance.py                # 4 级地理测距与最近地铁/高铁站排序脚本
+        │   └── time_budget.py                 # 确定性时间预算与离场时刻反推脚本
         └── references/
+            ├── china_stations.json            # 全国 43 城 120 座高铁站结构化坐标与属性库
+            ├── distance-verification-guide.md # 4 级距离核验规范与来源标注指南
+            ├── major-hub-playbook.md          # 全国 43 城高铁枢纽选站与避坑手册
             ├── 12306-query-guide.md           # 12306 无登录实查策略、过滤规则与兜底规范
-            ├── major-hub-playbook.md          # 中国十大高铁多站枢纽与新线接驳手册
             └── output-template.md             # 标准化决策输出模板
 ```
 
 ---
 
-## 七、前置能力要求与合规声明
+## 八、前置能力要求与合规声明
 
-- **Agent 能力要求**：要实现 12306 实时余票查询，你的 Agent 需要具备**内置浏览器自动化能力**（如 Antigravity Browser Subagent、Playwright MCP、Chrome DevTools 等）与联网检索能力；若你的 Agent 仅支持读取图文，本 Skill 仍可完成选站评估与时间预算计算。
+- **Agent 能力要求**：要完成 12306 实时余票查询，Agent 需具备浏览器自动化能力（如 Antigravity Browser Subagent、Playwright MCP、Chrome DevTools 等）与联网能力；仅具备本地命令能力的 Agent 仍可运行双脚本完成 43 城选站排序与时间预算计算。
 - **合规与安全边界**：
-  - 本 Skill 仅指导访问中国铁路 12306 官方**公开余票查询页**，不收集、不存储、不输入任何用户账号与密码；
-  - 严格禁止绕过或破解任何验证码（CAPTCHA）及反爬校验，如遇站点验证或访问受限将直接停止并告知用户；
-  - 高铁余票与票价实时动态变化，本 Skill 输出仅供行程决策参考，最终请以铁路 12306 官方 App / 官网购票页面为准。
+  - 仅访问 12306 官方公开余票查询页，不索取、不存储、不输入任何账号密码；
+  - 严格禁止绕过或破解任何验证码（CAPTCHA）及反爬校验；
+  - 高铁余票与票价实时动态变化，输出结果仅供决策参考，最终请以铁路 12306 官方 App 为准。
 
 ---
 
-## 八、贡献与开源协议
+## 九、开源协议
 
-欢迎提交 Issue 或 Pull Request！特别是欢迎补充：
-- 更多城市的多高铁站枢纽经验（`references/major-hub-playbook.md`），例如新开通高铁线路与新站接驳信息；
-- 更多高频出行场景模板（如机场+高铁联运、多日多城串联出差）。
-
-本项目基于 [MIT License](LICENSE) 开源，可自由使用、修改与分发。
+本项目基于 [MIT License](LICENSE) 开源，欢迎提交 Issue / PR 补充更多城市高铁新线与实用场景！
